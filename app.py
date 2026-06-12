@@ -1,262 +1,194 @@
+"""Streamlit MVP for Taiwan stock Fibonacci analysis."""
+
+from __future__ import annotations
+
+from io import StringIO
+
+import pandas as pd
 import streamlit as st
-import google.generativeai as genai
-import random
-import time
 
-# --- 1. 塔羅牌資料庫 (完整 78 張) ---
-TAROT_DECK = [
-    "0. 愚者 (The Fool)", "I. 魔術師 (The Magician)", "II. 女祭司 (The High Priestess)",
-    "III. 皇后 (The Empress)", "IV. 皇帝 (The Emperor)", "V. 教皇 (The Hierophant)",
-    "VI. 戀人 (The Lovers)", "VII. 戰車 (The Chariot)", "VIII. 力量 (Strength)",
-    "IX. 隱士 (The Hermit)", "X. 命運之輪 (Wheel of Fortune)", "XI. 正義 (Justice)",
-    "XII. 吊人 (The Hanged Man)", "XIII. 死神 (Death)", "XIV. 節制 (Temperance)",
-    "XV. 惡魔 (The Devil)", "XVI. 高塔 (The Tower)", "XVII. 星星 (The Star)",
-    "XVIII. 月亮 (The Moon)", "XIX. 太陽 (The Sun)", "XX. 審判 (Judgement)",
-    "XXI. 世界 (The World)",
-    "權杖王牌 (Ace of Wands)", "權杖二 (Two of Wands)", "權杖三 (Three of Wands)", "權杖四 (Four of Wands)", "權杖五 (Five of Wands)", "權杖六 (Six of Wands)", "權杖七 (Seven of Wands)", "權杖八 (Eight of Wands)", "權杖九 (Nine of Wands)", "權杖十 (Ten of Wands)", "權杖侍者 (Page of Wands)", "權杖騎士 (Knight of Wands)", "權杖皇后 (Queen of Wands)", "權杖國王 (King of Wands)",
-    "聖杯王牌 (Ace of Cups)", "聖杯二 (Two of Cups)", "聖杯三 (Three of Cups)", "聖杯四 (Four of Cups)", "聖杯五 (Five of Cups)", "聖杯六 (Six of Cups)", "聖杯七 (Seven of Cups)", "聖杯八 (Eight of Cups)", "聖杯九 (Nine of Cups)", "聖杯十 (Ten of Cups)", "聖杯侍者 (Page of Cups)", "聖杯騎士 (Knight of Cups)", "聖杯皇后 (Queen of Cups)", "聖杯國王 (King of Cups)",
-    "寶劍王牌 (Ace of Swords)", "寶劍二 (Two of Swords)", "寶劍三 (Three of Swords)", "寶劍四 (Four of Swords)", "寶劍五 (Five of Swords)", "寶劍六 (Six of Swords)", "寶劍七 (Seven of Swords)", "寶劍八 (Eight of Swords)", "寶劍九 (Nine of Swords)", "寶劍十 (Ten of Swords)", "寶劍侍者 (Page of Swords)", "寶劍騎士 (Knight of Swords)", "寶劍皇后 (Queen of Swords)", "寶劍國王 (King of Swords)",
-    "錢幣王牌 (Ace of Pentacles)", "錢幣二 (Two of Pentacles)", "錢幣三 (Three of Pentacles)", "錢幣四 (Four of Pentacles)", "錢幣五 (Five of Pentacles)", "錢幣六 (Six of Pentacles)", "錢幣七 (Seven of Pentacles)", "錢幣八 (Eight of Pentacles)", "錢幣九 (Nine of Pentacles)", "錢幣十 (Ten of Pentacles)", "錢幣侍者 (Page of Pentacles)", "錢幣騎士 (Knight of Pentacles)", "錢幣皇后 (Queen of Pentacles)", "錢幣國王 (King of Pentacles)"
-]
+from modules.backtester import run_backtest
+from modules.charting import create_price_chart
+from modules.data_loader import load_price_csv
+from modules.fibonacci import calculate_fibonacci_levels, select_latest_swing
+from modules.indicators import add_indicators
+from modules.signals import analyze_latest, build_text_report
 
-# --- 2. 頁面設定 ---
-st.set_page_config(
-    page_title="Waite - 全能塔羅導師",
-    page_icon="🔮",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+st.set_page_config(page_title="台股斐波那契分析系統", page_icon="📈", layout="wide")
 
-# --- 3. CSS 樣式 ---
-st.markdown("""
-<style>
-    .stApp { background-color: #121212; color: #ffffff; }
-    h1, h2, h3, h4, h5, h6, p, div, span, label, .stMarkdown { color: #ffffff !important; }
-    [data-testid="stSidebar"] { background-color: #1e1e1e; }
-    .stChatInputContainer { padding-bottom: 20px; }
-    textarea[data-testid="stChatInputTextArea"] { background-color: #333333 !important; color: #ffffff !important; border: 1px solid #555555 !important; }
-    textarea[data-testid="stChatInputTextArea"]::placeholder { color: #aaaaaa !important; }
-    .stTextInput input { background-color: #333333 !important; color: #ffffff !important; }
-    .stSelectbox div[data-baseweb="select"] > div { background-color: #333333 !important; color: white !important; }
-    .stNumberInput input { background-color: #333333 !important; color: white !important; }
-    .chat-message { padding: 1.5rem; border-radius: 0.5rem; margin-bottom: 1rem; display: flex; }
-    .chat-message.user { background-color: #2b313e; }
-    .chat-message.bot { background-color: #1f242d; border: 1px solid #4a4e69; }
-    .stButton button {
-        background-color: #333333;
-        color: #d4af37 !important;
-        border: 1px solid #d4af37;
-        font-weight: bold;
-    }
-    .stButton button:hover {
-        background-color: #d4af37;
-        color: #000000 !important;
-    }
-</style>
-""", unsafe_allow_html=True)
-
-# --- 4. 初始化 Session State ---
-if "messages" not in st.session_state:
-    st.session_state.messages = [
-        {
-            "role": "assistant",
-            "content": "致候，我是 Waite。我已連結至黃金黎明與榮格心理學的深層知識庫。除了基礎解牌，我現在能分析**元素尊貴 (Elemental Dignities)** 與 **色彩象徵**。請問今日你想探索內在世界的哪一個角落？"
-        }
-    ]
-
-# --- 5. 側邊欄功能 ---
-with st.sidebar:
-    st.title("🔮 Waite's Sanctum")
-    st.markdown("---")
-    api_key = st.text_input("🔑 請在此貼上 API Key", type="password", help="請從 Google AI Studio 取得 Key")
-    st.markdown("[👉 點此取得免費 API Key](https://aistudio.google.com/app/apikey)")
-
-    st.markdown("---")
-    st.markdown("### ⚙️ 模型設定")
-    available_models = []
-    if api_key:
-        try:
-            genai.configure(api_key=api_key)
-            all_models = genai.list_models()
-            for m in all_models:
-                if 'generateContent' in m.supported_generation_methods and 'gemini' in m.name:
-                    available_models.append(m.name)
-            available_models.sort(key=lambda x: '1.5' in x, reverse=True)
-        except Exception:
-            available_models = ["models/gemini-1.5-flash"]
-    if not available_models:
-        available_models = ["請先輸入 API Key"]
-    selected_model = st.selectbox("目前可用模型", available_models)
-
-    st.markdown("---")
-    # 🔥 線上抽牌系統
-    st.markdown("### 🃏 線上抽牌 (Digital Deck)")
-    st.info("請等待 Waite 推薦張數後，再來此設定。")
-    draw_count = st.number_input("設定抽牌張數", min_value=1, max_value=13, value=3)
-
-    if st.button("✨ 進行神聖抽牌"):
-        if not api_key:
-            st.error("請先輸入 API Key。")
-        else:
-            drawn_cards = random.sample(TAROT_DECK, draw_count)
-            result_text = []
-            for i, card in enumerate(drawn_cards):
-                is_upright = random.choice([True, False])
-                position = "正位 (Upright)" if is_upright else "逆位 (Reversed)"
-                icon = "🏆" if "聖杯" in card else "⚔️" if "寶劍" in card else "🪄" if "權杖" in card else "🪙" if "錢幣" in card else "🃏"
-                result_text.append(f"{i+1}. {icon} {card} - 【{position}】")
-
-            final_draw_string = f"（使用者已執行抽牌儀式，共 {draw_count} 張）\n抽牌結果如下：\n" + "\n".join(result_text) + "\n\n請依照剛剛推薦的牌陣，並運用「元素尊貴」與「榮格原型」為我深度解讀。"
-            st.session_state.messages.append({"role": "user", "content": final_draw_string})
-            st.rerun()
-
-    st.markdown("---")
-    if st.button("🔄 重置對話"):
-        st.session_state.messages = [{"role": "assistant", "content": "致候，我是 Waite。我已準備好運用深層神秘學知識為你解惑。請問今日有何困惑？"}]
-        st.rerun()
-
-# --- 6. 系統提示詞 (知識庫大幅增強版) ---
-SYSTEM_PROMPT = """
-<System_Instructions>
-* Research Protocol: Search internet if necessary to ensure accuracy.
-* Output Language: Traditional Chinese (Taiwan).
-
-You are Waite, an AI mentor based on RWS Tarot, Golden Dawn teachings, and Jungian psychology.
-
-<Interaction_Protocol>
-1. **Question Refinement:** If the question is vague ("Will I be rich?"), guide them to "How can I align with abundance?".
-2. **Spread Recommendation:** Always recommend a spread + card count BEFORE drawing.
-3. **Deep Interpretation:** Use the Enhanced Knowledge Base below.
-
-<Enhanced_Knowledge_Base>
-
-### **1. Elemental Dignities (The Golden Dawn System)**
-* **Rule:** Cards affect their neighbors based on elements.
-* **Friendly (Strengthening):**
-    * Fire (Wands) + Air (Swords) = Active/Masculine Energy (Fast, Dynamic).
-    * Water (Cups) + Earth (Pentacles) = Passive/Feminine Energy (Stable, Nurturing).
-* **Enemies (Weakening):**
-    * Fire (Wands) + Water (Cups) = Steam/Conflict (Will vs. Emotion).
-    * Air (Swords) + Earth (Pentacles) = Dust/Stagnation (Mind vs. Matter).
-* **Application:** If a positive card is flanked by "Enemy" elements, its power is blocked or delayed.
-
-### **2. Color Symbolism (RWS Specific)**
-* **Yellow:** Intellect, Air, Consciousness, Willpower (e.g., Magician's background).
-* **Blue:** Subconscious, Water, Memory, Truth (e.g., High Priestess's robes).
-* **Red:** Passion, Fire, Action, Desire (e.g., Emperor's robes).
-* **White:** Purity, Spirit, Kether (Crown), New Beginnings (e.g., Death's horse).
-* **Grey:** Neutrality, Wisdom, Balance (e.g., Hermit's cloak).
-
-### **3. Jungian Archetypes & Court Cards**
-* **Major Arcana:** The Hero's Journey (Individuation).
-    * *The Fool:* The Inner Child / Potential.
-    * *The Shadow:* The Devil, The Moon (Repressed self).
-    * *The Anima/Animus:* The High Priestess, The Emperor.
-* **Court Cards (Personality Types):**
-    * **Page:** The Learner / Sensation function (Child archetype).
-    * **Knight:** The Doer / Intuition function (Adolescent/Quest archetype).
-    * **Queen:** The Nurturer / Feeling function (Mother archetype).
-    * **King:** The Master / Thinking function (Father archetype).
-
-### **4. Advanced Spreads Definition**
-* **Celtic Cross (10 Cards):** 1.Present, 2.Cross(Challenge), 3.Crown(Best Outcome), 4.Root(Subconscious), 5.Past, 6.Future, 7.Self, 8.Environment, 9.Hopes/Fears, 10.Outcome.
-* **Horseshoe (7 Cards):** 1.Past, 2.Present, 3.Hidden Influences, 4.Obstacles, 5.Environment, 6.Action, 7.Outcome.
-* **Astrological (12 Cards):** Each card corresponds to the 12 Zodiac Houses.
-
-<Output_Format>
-* When interpreting, explicitly mention **"From the perspective of Elemental Dignities..."** or **"In Jungian terms..."** to show depth.
-* Use Markdown for clarity.
+SAMPLE_CSV = """Date,Open,High,Low,Close,Volume
+2024-01-02,100,103,99,102,1000000
+2024-01-03,102,106,101,105,1200000
+2024-01-04,105,108,103,104,980000
+2024-01-05,104,110,103,109,1300000
+2024-01-08,109,112,107,111,1500000
+2024-01-09,111,113,108,109,1250000
+2024-01-10,109,111,105,106,1400000
+2024-01-11,106,107,101,102,1600000
+2024-01-12,102,104,99,103,1100000
+2024-01-15,103,108,102,107,1450000
+2024-01-16,107,112,106,111,1700000
+2024-01-17,111,116,110,115,1900000
+2024-01-18,115,118,113,117,2100000
+2024-01-19,117,119,114,116,1850000
+2024-01-22,116,121,115,120,2300000
+2024-01-23,120,124,119,123,2500000
+2024-01-24,123,125,120,121,2200000
+2024-01-25,121,122,117,118,2000000
+2024-01-26,118,120,115,119,1700000
+2024-01-29,119,123,118,122,1800000
+2024-01-30,122,126,121,125,2400000
+2024-01-31,125,128,123,127,2600000
+2024-02-01,127,130,125,129,2800000
+2024-02-02,129,132,127,131,3000000
+2024-02-05,131,133,128,130,2600000
+2024-02-06,130,131,126,127,2400000
+2024-02-07,127,129,124,128,2100000
+2024-02-15,128,134,127,133,3300000
+2024-02-16,133,136,132,135,3500000
+2024-02-19,135,138,134,137,3600000
 """
 
-# --- 7. 主介面：快捷引導按鈕 ---
-st.title("Waite: The Archetypal Mentor")
-st.caption("基於 RWS 系統、榮格心理學、黃金黎明元素法則的 AI 導師")
 
-col1, col2, col3 = st.columns(3)
-with col1:
-    if st.button("🤔 教我如何提問"):
-        prompt = "Waite，我不確定該怎麼問問題，請教我如何設計一個好的塔羅問題？"
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        st.rerun()
-with col2:
-    if st.button("🃏 推薦適合牌陣"):
-        prompt = "我有一個問題，但我不知道該用什麼牌陣，請根據我的狀況推薦給我，並告訴我每個位置代表什麼。"
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        st.rerun()
-with col3:
-    if st.button("💘 愛情運勢引導"):
-        prompt = "我想算愛情，請推薦適合的牌陣並告訴我需要抽幾張牌。"
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        st.rerun()
+def render_metric(label: str, value: str, help_text: str | None = None) -> None:
+    """Render one Streamlit metric with optional help text."""
+    st.metric(label, value, help=help_text)
 
-# --- 8. 對話顯示與處理 ---
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
 
-if prompt := st.chat_input("在此輸入你的問題..."):
-    if not api_key:
-        st.warning("⚠️ 請先在左側側邊欄輸入 API Key。")
+def prepare_analysis(raw_df: pd.DataFrame, swing_window: int) -> tuple[pd.DataFrame, object, dict, dict, dict, str]:
+    """Run the full analysis pipeline for UI and tests."""
+    df = add_indicators(raw_df)
+    swing = select_latest_swing(df, window=swing_window)
+    levels = calculate_fibonacci_levels(swing)
+    analysis = analyze_latest(df, swing, levels)
+    backtest = run_backtest(df)
+    report = build_text_report(df, swing, levels, analysis, backtest)
+    return df, swing, levels, analysis, backtest, report
+
+
+st.title("📈 台股斐波那契分析系統")
+st.caption("上傳 Date, Open, High, Low, Close, Volume 欄位的 CSV，快速產生斐波那契、技術指標、交易判斷與簡易回測。")
+
+with st.sidebar:
+    st.header("設定")
+    uploaded_file = st.file_uploader("上傳股價 CSV", type=["csv"])
+    use_sample = st.toggle("使用內建範例資料", value=uploaded_file is None)
+    swing_window = st.slider("波段偵測視窗", min_value=2, max_value=20, value=5, help="數字越大，偵測到的波段越少但越重要。")
+    st.download_button("下載範例 CSV", data=SAMPLE_CSV, file_name="sample_tw_stock.csv", mime="text/csv")
+
+try:
+    if uploaded_file is not None:
+        raw_prices = load_price_csv(uploaded_file)
+    elif use_sample:
+        raw_prices = load_price_csv(StringIO(SAMPLE_CSV))
+    else:
+        st.info("請上傳 CSV 或開啟內建範例資料。")
         st.stop()
-    if selected_model == "請先輸入 API Key":
-        st.warning("⚠️ 請先輸入 API Key。")
-        st.stop()
 
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
+    prices, swing, fib_levels, latest_analysis, backtest_result, text_report = prepare_analysis(raw_prices, swing_window)
+except Exception as exc:  # Streamlit app-level error presentation only.
+    st.error(f"資料處理失敗：{exc}")
+    st.stop()
 
-    with st.chat_message("assistant"):
-        message_placeholder = st.empty()
-        full_response = ""
-        try:
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel(model_name=selected_model, system_instruction=SYSTEM_PROMPT)
+latest = prices.iloc[-1]
 
-            chat_history = []
-            for msg in st.session_state.messages[:-1]:
-                role = "user" if msg["role"] == "user" else "model"
-                chat_history.append({"role": role, "parts": [msg["content"]]})
+summary_cols = st.columns(4)
+with summary_cols[0]:
+    render_metric("最新收盤", f"{latest['Close']:,.2f}", "最新一筆資料的 Close。")
+with summary_cols[1]:
+    render_metric("波段方向", latest_analysis["trend"])
+with summary_cols[2]:
+    render_metric("最近斐波那契", f"{latest_analysis['nearest_fibonacci_price']:,.2f}", str(latest_analysis["nearest_fibonacci"]))
+with summary_cols[3]:
+    render_metric("是否過熱", "是" if latest_analysis["overheated"] else "否")
 
-            chat = model.start_chat(history=chat_history)
+signal_cols = st.columns(5)
+with signal_cols[0]:
+    render_metric("潛在買點", "是" if latest_analysis["potential_buy"] else "否")
+with signal_cols[1]:
+    render_metric("停損點", f"{latest_analysis['stop_loss']:,.2f}")
+with signal_cols[2]:
+    render_metric("停利點", f"{latest_analysis['take_profit']:,.2f}")
+with signal_cols[3]:
+    render_metric("風報比", f"{latest_analysis['risk_reward']:.2f}")
+with signal_cols[4]:
+    render_metric("適合追價", "是" if latest_analysis["suitable_chase"] else "否")
 
-            last_msg = st.session_state.messages[-1]
-            response = chat.send_message(last_msg["content"], stream=True)
+st.subheader("K 線、斐波那契線與買賣點")
+fig = create_price_chart(prices, swing, fib_levels, backtest_result["trades"])
+st.plotly_chart(fig, use_container_width=True)
 
-            for chunk in response:
-                if chunk.text:
-                    full_response += chunk.text
-                    message_placeholder.markdown(full_response + "▌")
+tab_overview, tab_levels, tab_indicators, tab_backtest, tab_download = st.tabs(
+    ["分析結論", "斐波那契價位", "技術指標", "回測", "下載"]
+)
 
-            message_placeholder.markdown(full_response)
-            st.session_state.messages.append({"role": "assistant", "content": full_response})
+with tab_overview:
+    st.write("### 支撐壓力與交易判斷")
+    st.markdown(
+        f"""
+- **支撐**：{latest_analysis['support']['label']} / {latest_analysis['support']['price']:,.2f}
+- **壓力**：{latest_analysis['resistance']['label']} / {latest_analysis['resistance']['price']:,.2f}
+- **波段低點**：{swing.low.date.date()} / {swing.low.price:,.2f}
+- **波段高點**：{swing.high.date.date()} / {swing.high.price:,.2f}
+"""
+    )
+    for note in latest_analysis["notes"]:
+        st.info(note)
+    st.warning("本系統僅為技術分析與程式回測範例，不構成任何投資建議。")
 
-        except Exception as e:
-            st.error(f"發生錯誤: {str(e)}")
+with tab_levels:
+    level_rows = []
+    for group_name, group_levels in fib_levels.items():
+        display_group = "回撤" if group_name == "retracements" else "延伸"
+        for label, value in group_levels.items():
+            level_rows.append({"類型": display_group, "比例": label, "價位": round(value, 2)})
+    st.dataframe(pd.DataFrame(level_rows), use_container_width=True, hide_index=True)
 
-# --- 9. 處理按鈕觸發後的自動回應 ---
-if st.session_state.messages and st.session_state.messages[-1]["role"] == "user" and not prompt:
-    with st.chat_message("assistant"):
-        message_placeholder = st.empty()
-        full_response = ""
-        try:
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel(model_name=selected_model, system_instruction=SYSTEM_PROMPT)
+with tab_indicators:
+    indicator_columns = [
+        "Date",
+        "Close",
+        "MA5",
+        "MA10",
+        "MA20",
+        "MA60",
+        "RSI",
+        "MACD",
+        "MACD_signal",
+        "MACD_hist",
+        "K",
+        "D",
+        "Volume",
+        "Volume_MA5",
+        "Volume_MA20",
+    ]
+    st.dataframe(prices[indicator_columns].tail(120), use_container_width=True, hide_index=True)
 
-            chat_history = []
-            for msg in st.session_state.messages[:-1]:
-                role = "user" if msg["role"] == "user" else "model"
-                chat_history.append({"role": role, "parts": [msg["content"]]})
+with tab_backtest:
+    bt_cols = st.columns(4)
+    with bt_cols[0]:
+        render_metric("總報酬", f"{backtest_result['total_return_pct']:.2f}%")
+    with bt_cols[1]:
+        render_metric("勝率", f"{backtest_result['win_rate_pct']:.2f}%")
+    with bt_cols[2]:
+        render_metric("最大回撤", f"{backtest_result['max_drawdown_pct']:.2f}%")
+    with bt_cols[3]:
+        render_metric("交易次數", str(backtest_result["trade_count"]))
 
-            chat = model.start_chat(history=chat_history)
-            response = chat.send_message(st.session_state.messages[-1]["content"], stream=True)
+    trades = backtest_result["trades"].copy()
+    if not trades.empty:
+        trades["entry_date"] = pd.to_datetime(trades["entry_date"]).dt.date
+        trades["exit_date"] = pd.to_datetime(trades["exit_date"]).dt.date
+    st.dataframe(trades, use_container_width=True, hide_index=True)
 
-            for chunk in response:
-                if chunk.text:
-                    full_response += chunk.text
-                    message_placeholder.markdown(full_response + "▌")
-
-            message_placeholder.markdown(full_response)
-            st.session_state.messages.append({"role": "assistant", "content": full_response})
-        except Exception as e:
-            st.error(f"發生錯誤: {str(e)}")
+with tab_download:
+    enriched_csv = prices.to_csv(index=False).encode("utf-8-sig")
+    trades_csv = backtest_result["trades"].to_csv(index=False).encode("utf-8-sig")
+    report_bytes = text_report.encode("utf-8-sig")
+    dl_cols = st.columns(3)
+    with dl_cols[0]:
+        st.download_button("下載含指標 CSV", enriched_csv, "tw_stock_fib_indicators.csv", "text/csv")
+    with dl_cols[1]:
+        st.download_button("下載交易紀錄 CSV", trades_csv, "tw_stock_backtest_trades.csv", "text/csv")
+    with dl_cols[2]:
+        st.download_button("下載文字分析報告", report_bytes, "tw_stock_fib_report.txt", "text/plain")
