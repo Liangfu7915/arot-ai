@@ -1,262 +1,571 @@
+from datetime import timedelta
+from urllib.parse import quote
+
+import numpy as np
+import pandas as pd
+import altair as alt
+import requests
 import streamlit as st
-import google.generativeai as genai
-import random
-import time
 
-# --- 1. 塔羅牌資料庫 (完整 78 張) ---
-TAROT_DECK = [
-    "0. 愚者 (The Fool)", "I. 魔術師 (The Magician)", "II. 女祭司 (The High Priestess)",
-    "III. 皇后 (The Empress)", "IV. 皇帝 (The Emperor)", "V. 教皇 (The Hierophant)",
-    "VI. 戀人 (The Lovers)", "VII. 戰車 (The Chariot)", "VIII. 力量 (Strength)",
-    "IX. 隱士 (The Hermit)", "X. 命運之輪 (Wheel of Fortune)", "XI. 正義 (Justice)",
-    "XII. 吊人 (The Hanged Man)", "XIII. 死神 (Death)", "XIV. 節制 (Temperance)",
-    "XV. 惡魔 (The Devil)", "XVI. 高塔 (The Tower)", "XVII. 星星 (The Star)",
-    "XVIII. 月亮 (The Moon)", "XIX. 太陽 (The Sun)", "XX. 審判 (Judgement)",
-    "XXI. 世界 (The World)",
-    "權杖王牌 (Ace of Wands)", "權杖二 (Two of Wands)", "權杖三 (Three of Wands)", "權杖四 (Four of Wands)", "權杖五 (Five of Wands)", "權杖六 (Six of Wands)", "權杖七 (Seven of Wands)", "權杖八 (Eight of Wands)", "權杖九 (Nine of Wands)", "權杖十 (Ten of Wands)", "權杖侍者 (Page of Wands)", "權杖騎士 (Knight of Wands)", "權杖皇后 (Queen of Wands)", "權杖國王 (King of Wands)",
-    "聖杯王牌 (Ace of Cups)", "聖杯二 (Two of Cups)", "聖杯三 (Three of Cups)", "聖杯四 (Four of Cups)", "聖杯五 (Five of Cups)", "聖杯六 (Six of Cups)", "聖杯七 (Seven of Cups)", "聖杯八 (Eight of Cups)", "聖杯九 (Nine of Cups)", "聖杯十 (Ten of Cups)", "聖杯侍者 (Page of Cups)", "聖杯騎士 (Knight of Cups)", "聖杯皇后 (Queen of Cups)", "聖杯國王 (King of Cups)",
-    "寶劍王牌 (Ace of Swords)", "寶劍二 (Two of Swords)", "寶劍三 (Three of Swords)", "寶劍四 (Four of Swords)", "寶劍五 (Five of Swords)", "寶劍六 (Six of Swords)", "寶劍七 (Seven of Swords)", "寶劍八 (Eight of Swords)", "寶劍九 (Nine of Swords)", "寶劍十 (Ten of Swords)", "寶劍侍者 (Page of Swords)", "寶劍騎士 (Knight of Swords)", "寶劍皇后 (Queen of Swords)", "寶劍國王 (King of Swords)",
-    "錢幣王牌 (Ace of Pentacles)", "錢幣二 (Two of Pentacles)", "錢幣三 (Three of Pentacles)", "錢幣四 (Four of Pentacles)", "錢幣五 (Five of Pentacles)", "錢幣六 (Six of Pentacles)", "錢幣七 (Seven of Pentacles)", "錢幣八 (Eight of Pentacles)", "錢幣九 (Nine of Pentacles)", "錢幣十 (Ten of Pentacles)", "錢幣侍者 (Page of Pentacles)", "錢幣騎士 (Knight of Pentacles)", "錢幣皇后 (Queen of Pentacles)", "錢幣國王 (King of Pentacles)"
-]
 
-# --- 2. 頁面設定 ---
+FIB_RETRACEMENTS = [0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0]
+FIB_EXTENSIONS = [1.0, 1.272, 1.414, 1.618, 2.0, 2.618, 4.236]
+FIB_TIME_COUNTS = [5, 8, 13, 21, 34, 55, 89, 144]
+DEFAULT_MARKET_SUFFIXES = ["", ".TW", ".TWO", ".HK", ".SS", ".SZ", ".T"]
+
+
 st.set_page_config(
-    page_title="Waite - 全能塔羅導師",
-    page_icon="🔮",
+    page_title="斐波那契股票分析器",
+    page_icon="📈",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# --- 3. CSS 樣式 ---
-st.markdown("""
-<style>
-    .stApp { background-color: #121212; color: #ffffff; }
-    h1, h2, h3, h4, h5, h6, p, div, span, label, .stMarkdown { color: #ffffff !important; }
-    [data-testid="stSidebar"] { background-color: #1e1e1e; }
-    .stChatInputContainer { padding-bottom: 20px; }
-    textarea[data-testid="stChatInputTextArea"] { background-color: #333333 !important; color: #ffffff !important; border: 1px solid #555555 !important; }
-    textarea[data-testid="stChatInputTextArea"]::placeholder { color: #aaaaaa !important; }
-    .stTextInput input { background-color: #333333 !important; color: #ffffff !important; }
-    .stSelectbox div[data-baseweb="select"] > div { background-color: #333333 !important; color: white !important; }
-    .stNumberInput input { background-color: #333333 !important; color: white !important; }
-    .chat-message { padding: 1.5rem; border-radius: 0.5rem; margin-bottom: 1rem; display: flex; }
-    .chat-message.user { background-color: #2b313e; }
-    .chat-message.bot { background-color: #1f242d; border: 1px solid #4a4e69; }
-    .stButton button {
-        background-color: #333333;
-        color: #d4af37 !important;
-        border: 1px solid #d4af37;
-        font-weight: bold;
-    }
-    .stButton button:hover {
-        background-color: #d4af37;
-        color: #000000 !important;
-    }
-</style>
-""", unsafe_allow_html=True)
 
-# --- 4. 初始化 Session State ---
-if "messages" not in st.session_state:
-    st.session_state.messages = [
+st.markdown(
+    """
+<style>
+    .stApp { background: #0f172a; color: #e2e8f0; }
+    [data-testid="stSidebar"] { background: #111827; }
+    h1, h2, h3, h4, h5, h6, p, div, span, label { color: #e2e8f0 !important; }
+    .metric-card { padding: 1rem; border-radius: .8rem; background: #1e293b; border: 1px solid #334155; }
+    .bull { color: #22c55e !important; font-weight: 700; }
+    .bear { color: #ef4444 !important; font-weight: 700; }
+    .neutral { color: #facc15 !important; font-weight: 700; }
+    .stButton button { background: #2563eb; color: white !important; border: 0; font-weight: 700; }
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+
+def _flatten_columns(data: pd.DataFrame) -> pd.DataFrame:
+    if isinstance(data.columns, pd.MultiIndex):
+        data = data.copy()
+        data.columns = [column[0] for column in data.columns]
+    return data
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def yahoo_symbol_search(query: str) -> list[dict]:
+    encoded_query = quote(query.strip())
+    if not encoded_query:
+        return []
+    url = f"https://query2.finance.yahoo.com/v1/finance/search?q={encoded_query}&quotesCount=10&newsCount=0"
+    try:
+        response = requests.get(url, timeout=8, headers={"User-Agent": "Mozilla/5.0"})
+    except requests.RequestException:
+        return []
+    if response.status_code != 200:
+        return []
+    quotes = response.json().get("quotes", [])
+    return [
         {
-            "role": "assistant",
-            "content": "致候，我是 Waite。我已連結至黃金黎明與榮格心理學的深層知識庫。除了基礎解牌，我現在能分析**元素尊貴 (Elemental Dignities)** 與 **色彩象徵**。請問今日你想探索內在世界的哪一個角落？"
+            "symbol": quote_data.get("symbol", ""),
+            "name": quote_data.get("shortname") or quote_data.get("longname") or quote_data.get("symbol", ""),
+            "exchange": quote_data.get("exchDisp") or quote_data.get("exchange", ""),
+            "type": quote_data.get("quoteType", ""),
         }
+        for quote_data in quotes
+        if quote_data.get("symbol")
     ]
 
-# --- 5. 側邊欄功能 ---
+
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_price_data(ticker: str, period: str, interval: str) -> pd.DataFrame:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(ticker)}"
+    params = {"range": period, "interval": interval, "events": "history"}
+    try:
+        response = requests.get(url, params=params, timeout=12, headers={"User-Agent": "Mozilla/5.0"})
+    except requests.RequestException:
+        return pd.DataFrame()
+    if response.status_code != 200:
+        return pd.DataFrame()
+    payload = response.json().get("chart", {})
+    results = payload.get("result") or []
+    if not results:
+        return pd.DataFrame()
+
+    result = results[0]
+    timestamps = result.get("timestamp") or []
+    quote_block = (result.get("indicators", {}).get("quote") or [{}])[0]
+    if not timestamps or not quote_block:
+        return pd.DataFrame()
+
+    data = pd.DataFrame(
+        {
+            "Open": quote_block.get("open", []),
+            "High": quote_block.get("high", []),
+            "Low": quote_block.get("low", []),
+            "Close": quote_block.get("close", []),
+            "Volume": quote_block.get("volume", []),
+        },
+        index=pd.to_datetime(timestamps, unit="s"),
+    )
+    data = data.dropna(subset=["Open", "High", "Low", "Close"])
+    return data
+
+
+def fetch_company_profile(ticker: str, fallback_results: tuple = ()) -> dict:
+    matched = next((item for item in fallback_results if item.get("symbol") == ticker), {})
+    url = "https://query1.finance.yahoo.com/v7/finance/quote"
+    quote_data = {}
+    try:
+        response = requests.get(url, params={"symbols": ticker}, timeout=8, headers={"User-Agent": "Mozilla/5.0"})
+    except requests.RequestException:
+        response = None
+    if response is not None and response.status_code == 200:
+        quote_data = ((response.json().get("quoteResponse") or {}).get("result") or [{}])[0]
+    return {
+        "name": quote_data.get("longName") or quote_data.get("shortName") or matched.get("name") or ticker,
+        "currency": quote_data.get("currency", ""),
+        "exchange": quote_data.get("fullExchangeName") or quote_data.get("exchange") or matched.get("exchange", ""),
+        "sector": quote_data.get("sector", ""),
+        "industry": quote_data.get("industry", ""),
+        "market_cap": quote_data.get("marketCap"),
+    }
+
+
+def resolve_ticker(user_input: str, period: str, interval: str) -> tuple[str, list[dict]]:
+    raw = user_input.strip().upper()
+    if not raw:
+        return "", []
+
+    search_results = yahoo_symbol_search(raw)
+    candidate_symbols = [result["symbol"] for result in search_results]
+    if raw.isdigit() and len(raw) == 4:
+        candidate_symbols = [f"{raw}{suffix}" for suffix in DEFAULT_MARKET_SUFFIXES] + candidate_symbols
+    else:
+        candidate_symbols = [raw] + candidate_symbols
+
+    seen = set()
+    unique_candidates = []
+    for symbol in candidate_symbols:
+        if symbol and symbol not in seen:
+            seen.add(symbol)
+            unique_candidates.append(symbol)
+
+    for symbol in unique_candidates[:8]:
+        data = fetch_price_data(symbol, period, interval)
+        if not data.empty:
+            return symbol, search_results
+    return raw, search_results
+
+
+def add_indicators(data: pd.DataFrame) -> pd.DataFrame:
+    enriched = data.copy()
+    enriched["SMA20"] = enriched["Close"].rolling(20).mean()
+    enriched["SMA50"] = enriched["Close"].rolling(50).mean()
+    enriched["SMA200"] = enriched["Close"].rolling(200).mean()
+    delta = enriched["Close"].diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    rs = gain / loss.replace(0, np.nan)
+    enriched["RSI14"] = 100 - (100 / (1 + rs))
+    ema12 = enriched["Close"].ewm(span=12, adjust=False).mean()
+    ema26 = enriched["Close"].ewm(span=26, adjust=False).mean()
+    enriched["MACD"] = ema12 - ema26
+    enriched["MACD_SIGNAL"] = enriched["MACD"].ewm(span=9, adjust=False).mean()
+    enriched["ATR14"] = pd.concat(
+        [
+            enriched["High"] - enriched["Low"],
+            (enriched["High"] - enriched["Close"].shift()).abs(),
+            (enriched["Low"] - enriched["Close"].shift()).abs(),
+        ],
+        axis=1,
+    ).max(axis=1).rolling(14).mean()
+    return enriched
+
+
+def find_pivots(data: pd.DataFrame, pivot_window: int) -> pd.DataFrame:
+    pivots = data.copy()
+    rolling_high = pivots["High"].rolling(pivot_window * 2 + 1, center=True).max()
+    rolling_low = pivots["Low"].rolling(pivot_window * 2 + 1, center=True).min()
+    pivots["PivotHigh"] = np.where(pivots["High"].eq(rolling_high), pivots["High"], np.nan)
+    pivots["PivotLow"] = np.where(pivots["Low"].eq(rolling_low), pivots["Low"], np.nan)
+    return pivots
+
+
+def select_swing(data: pd.DataFrame, lookback: int, pivot_window: int) -> dict:
+    working = find_pivots(data.tail(lookback), pivot_window)
+    pivot_highs = working[working["PivotHigh"].notna()]["PivotHigh"]
+    pivot_lows = working[working["PivotLow"].notna()]["PivotLow"]
+
+    if pivot_highs.empty:
+        high_date = working["High"].idxmax()
+        high_price = float(working.loc[high_date, "High"])
+    else:
+        high_date = pivot_highs.idxmax()
+        high_price = float(pivot_highs.loc[high_date])
+
+    if pivot_lows.empty:
+        low_date = working["Low"].idxmin()
+        low_price = float(working.loc[low_date, "Low"])
+    else:
+        low_date = pivot_lows.idxmin()
+        low_price = float(pivot_lows.loc[low_date])
+
+    trend = "up" if low_date < high_date else "down"
+    start_date = low_date if trend == "up" else high_date
+    end_date = high_date if trend == "up" else low_date
+    start_price = low_price if trend == "up" else high_price
+    end_price = high_price if trend == "up" else low_price
+    price_range = abs(high_price - low_price)
+
+    return {
+        "trend": trend,
+        "high_date": high_date,
+        "high_price": high_price,
+        "low_date": low_date,
+        "low_price": low_price,
+        "start_date": start_date,
+        "end_date": end_date,
+        "start_price": start_price,
+        "end_price": end_price,
+        "range": price_range,
+    }
+
+
+def calculate_fibonacci_levels(swing: dict) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    high = swing["high_price"]
+    low = swing["low_price"]
+    price_range = swing["range"]
+    trend = swing["trend"]
+
+    retracement_rows = []
+    extension_rows = []
+    for ratio in FIB_RETRACEMENTS:
+        level = high - price_range * ratio if trend == "up" else low + price_range * ratio
+        retracement_rows.append({"類型": "回撤", "比率": ratio, "價格": level})
+    for ratio in FIB_EXTENSIONS:
+        level = low + price_range * ratio if trend == "up" else high - price_range * ratio
+        extension_rows.append({"類型": "擴展", "比率": ratio, "價格": level})
+
+    time_rows = []
+    for count in FIB_TIME_COUNTS:
+        projected_date = swing["end_date"] + timedelta(days=count)
+        time_rows.append({"Fibonacci 天數": count, "時間窗": projected_date.date()})
+
+    return pd.DataFrame(retracement_rows), pd.DataFrame(extension_rows), pd.DataFrame(time_rows)
+
+
+def nearest_level(price: float, levels: pd.DataFrame) -> pd.Series:
+    distances = (levels["價格"] - price).abs()
+    return levels.loc[distances.idxmin()]
+
+
+def build_signal(data: pd.DataFrame, swing: dict, retracements: pd.DataFrame, extensions: pd.DataFrame, tolerance_pct: float) -> dict:
+    latest = data.iloc[-1]
+    close = float(latest["Close"])
+    atr = float(latest.get("ATR14", np.nan)) if pd.notna(latest.get("ATR14", np.nan)) else swing["range"] * 0.03
+    tolerance = max(close * tolerance_pct / 100, atr * 0.35)
+    watched_ratios = [0.382, 0.5, 0.618, 0.786]
+    watched_levels = retracements[retracements["比率"].isin(watched_ratios)]
+    near = watched_levels[(watched_levels["價格"] - close).abs() <= tolerance]
+    closest = nearest_level(close, retracements)
+
+    score = 0
+    reasons = []
+    if not near.empty:
+        score += 2
+        reasons.append("價格貼近 38.2%～78.6% 的主要回撤帶")
+    if latest["RSI14"] < 35:
+        score += 1
+        reasons.append("RSI 接近超賣區，可能有反彈條件")
+    elif latest["RSI14"] > 70:
+        score -= 1
+        reasons.append("RSI 過熱，追價風險偏高")
+    if latest["MACD"] > latest["MACD_SIGNAL"]:
+        score += 1
+        reasons.append("MACD 位於訊號線上方，動能偏多")
+    if latest["Close"] > latest["SMA50"]:
+        score += 1
+        reasons.append("收盤價站上 50 日均線，趨勢支撐較佳")
+    if swing["trend"] == "down":
+        score -= 1
+        reasons.append("主要波段仍為下跌，買點需更保守")
+
+    if score >= 4:
+        rating = "強買點候選"
+    elif score >= 2:
+        rating = "觀察買點"
+    elif score <= 0:
+        rating = "暫不進場"
+    else:
+        rating = "中性等待"
+
+    if swing["trend"] == "up":
+        stop_candidates = retracements[retracements["比率"].isin([0.786, 1.0])]["價格"].tolist()
+        stop_loss = min(stop_candidates) - atr * 0.5
+        targets = extensions[extensions["比率"].isin([1.0, 1.272, 1.618, 2.0])].copy()
+    else:
+        stop_candidates = retracements[retracements["比率"].isin([0.786, 1.0])]["價格"].tolist()
+        stop_loss = max(stop_candidates) + atr * 0.5
+        targets = extensions[extensions["比率"].isin([1.0, 1.272, 1.618, 2.0])].copy()
+
+    take_profit = targets[targets["價格"] > close].head(3) if swing["trend"] == "up" else targets[targets["價格"] < close].head(3)
+    if take_profit.empty:
+        take_profit = targets.head(3)
+
+    return {
+        "score": score,
+        "rating": rating,
+        "reasons": reasons or ["尚未出現足夠的斐波那契共振訊號"],
+        "closest_level": closest,
+        "stop_loss": stop_loss,
+        "take_profit": take_profit,
+        "tolerance": tolerance,
+    }
+
+
+def create_chart(data: pd.DataFrame, swing: dict, retracements: pd.DataFrame, extensions: pd.DataFrame, show_fans: bool) -> alt.Chart:
+    chart_data = data.reset_index(names="Date")
+    base = alt.Chart(chart_data).encode(x=alt.X("Date:T", title="日期"))
+    price = base.mark_line(color="#38bdf8", strokeWidth=2).encode(y=alt.Y("Close:Q", title="價格"), tooltip=["Date:T", "Close:Q"])
+    sma20 = base.mark_line(color="#facc15", strokeWidth=1).encode(y="SMA20:Q")
+    sma50 = base.mark_line(color="#fb7185", strokeWidth=1).encode(y="SMA50:Q")
+
+    level_rows = []
+    for _, row in retracements.iterrows():
+        level_rows.append({"價格": row["價格"], "標籤": f"回撤 {row['比率']:.3g}"})
+    visible_extensions = extensions[(extensions["價格"] >= data["Low"].min() * 0.75) & (extensions["價格"] <= data["High"].max() * 1.35)]
+    for _, row in visible_extensions.iterrows():
+        level_rows.append({"價格": row["價格"], "標籤": f"擴展 {row['比率']:.3g}"})
+    level_data = pd.DataFrame(level_rows)
+    levels = (
+        alt.Chart(level_data)
+        .mark_rule(strokeDash=[5, 5], color="#94a3b8")
+        .encode(y="價格:Q", tooltip=["標籤:N", "價格:Q"])
+    )
+    labels = (
+        alt.Chart(level_data)
+        .mark_text(align="left", dx=5, color="#e2e8f0")
+        .encode(x=alt.value(10), y="價格:Q", text="標籤:N")
+    )
+
+    swing_data = pd.DataFrame({"Date": [swing["start_date"], swing["end_date"]], "價格": [swing["start_price"], swing["end_price"]]})
+    swing_line = alt.Chart(swing_data).mark_line(point=True, color="#a855f7", strokeWidth=3).encode(x="Date:T", y="價格:Q")
+
+    layers = [price, sma20, sma50, levels, labels, swing_line]
+    if show_fans:
+        x1 = data.index.max()
+        total_days = max((x1 - swing["start_date"]).days, 1)
+        swing_days = max((swing["end_date"] - swing["start_date"]).days, 1)
+        fan_rows = []
+        for ratio in [0.382, 0.5, 0.618]:
+            slope = (swing["end_price"] - swing["start_price"]) * ratio / swing_days
+            fan_rows.extend([
+                {"Date": swing["start_date"], "價格": swing["start_price"], "Fan": f"Fan {ratio:.1%}"},
+                {"Date": x1, "價格": swing["start_price"] + slope * total_days, "Fan": f"Fan {ratio:.1%}"},
+            ])
+        fan_data = pd.DataFrame(fan_rows)
+        fans = alt.Chart(fan_data).mark_line(strokeDash=[2, 4]).encode(x="Date:T", y="價格:Q", color="Fan:N")
+        layers.append(fans)
+
+    return alt.layer(*layers).resolve_scale(y="shared").properties(height=620).interactive()
+
+
+def run_backtest(data: pd.DataFrame, lookback: int, pivot_window: int, tolerance_pct: float, min_score: int) -> tuple[pd.DataFrame, dict]:
+    rows = []
+    in_position = False
+    entry_price = stop_loss = target_price = 0.0
+    entry_date = None
+    capital = 1.0
+    equity_curve = []
+
+    for i in range(max(lookback, 80), len(data)):
+        historical = data.iloc[: i + 1]
+        today = historical.iloc[-1]
+        date = historical.index[-1]
+
+        if in_position:
+            exit_reason = None
+            exit_price = float(today["Close"])
+            if float(today["Low"]) <= stop_loss:
+                exit_reason = "停損"
+                exit_price = stop_loss
+            elif float(today["High"]) >= target_price:
+                exit_reason = "停利"
+                exit_price = target_price
+
+            if exit_reason:
+                return_pct = (exit_price - entry_price) / entry_price
+                capital *= 1 + return_pct
+                rows.append(
+                    {
+                        "進場日": entry_date.date(),
+                        "出場日": date.date(),
+                        "進場價": entry_price,
+                        "出場價": exit_price,
+                        "停損": stop_loss,
+                        "目標": target_price,
+                        "報酬率": return_pct,
+                        "出場原因": exit_reason,
+                    }
+                )
+                in_position = False
+            equity_curve.append({"日期": date, "權益": capital})
+            continue
+
+        swing = select_swing(historical, lookback, pivot_window)
+        retracements, extensions, _ = calculate_fibonacci_levels(swing)
+        signal = build_signal(historical, swing, retracements, extensions, tolerance_pct)
+        if swing["trend"] == "up" and signal["score"] >= min_score:
+            selected_targets = signal["take_profit"]
+            if not selected_targets.empty:
+                entry_price = float(today["Close"])
+                stop_loss = float(signal["stop_loss"])
+                target_price = float(selected_targets.iloc[0]["價格"])
+                if stop_loss < entry_price < target_price:
+                    in_position = True
+                    entry_date = date
+        equity_curve.append({"日期": date, "權益": capital})
+
+    trades = pd.DataFrame(rows)
+    if trades.empty:
+        metrics = {"trades": 0, "win_rate": 0, "total_return": 0, "avg_return": 0, "max_drawdown": 0}
+        return trades, metrics
+
+    equity = pd.DataFrame(equity_curve).set_index("日期")
+    drawdown = equity["權益"] / equity["權益"].cummax() - 1
+    metrics = {
+        "trades": len(trades),
+        "win_rate": float((trades["報酬率"] > 0).mean()),
+        "total_return": float(capital - 1),
+        "avg_return": float(trades["報酬率"].mean()),
+        "max_drawdown": float(drawdown.min()),
+    }
+    return trades, metrics
+
+
+def format_money(value: float, currency: str = "") -> str:
+    if pd.isna(value):
+        return "-"
+    return f"{value:,.2f} {currency}".strip()
+
+
+st.title("📈 斐波那契股票全功能分析器")
+st.caption("輸入股票名稱或代號，自動抓取 Yahoo Finance 資料，產生回撤、擴展、買點、停利停損與回測結果。")
+
 with st.sidebar:
-    st.title("🔮 Waite's Sanctum")
-    st.markdown("---")
-    api_key = st.text_input("🔑 請在此貼上 API Key", type="password", help="請從 Google AI Studio 取得 Key")
-    st.markdown("[👉 點此取得免費 API Key](https://aistudio.google.com/app/apikey)")
+    st.header("分析設定")
+    user_query = st.text_input("股票名稱 / 代號", value="AAPL", help="可輸入 AAPL、TSLA、2330.TW、台積電等。台股 4 碼會自動嘗試 .TW / .TWO。")
+    period = st.selectbox("資料期間", ["6mo", "1y", "2y", "5y", "10y", "max"], index=2)
+    interval = st.selectbox("K 線週期", ["1d", "1wk", "1mo"], index=0)
+    lookback = st.slider("波段搜尋根數", 60, 500, 180, 10)
+    pivot_window = st.slider("轉折點敏感度", 2, 20, 5, 1)
+    tolerance_pct = st.slider("買點容許誤差 (%)", 0.2, 5.0, 1.0, 0.1)
+    min_score = st.slider("回測進場最低分", 1, 5, 3, 1)
+    show_fans = st.checkbox("顯示 Fibonacci Fan", value=True)
+    analyze = st.button("開始分析", type="primary")
 
-    st.markdown("---")
-    st.markdown("### ⚙️ 模型設定")
-    available_models = []
-    if api_key:
-        try:
-            genai.configure(api_key=api_key)
-            all_models = genai.list_models()
-            for m in all_models:
-                if 'generateContent' in m.supported_generation_methods and 'gemini' in m.name:
-                    available_models.append(m.name)
-            available_models.sort(key=lambda x: '1.5' in x, reverse=True)
-        except Exception:
-            available_models = ["models/gemini-1.5-flash"]
-    if not available_models:
-        available_models = ["請先輸入 API Key"]
-    selected_model = st.selectbox("目前可用模型", available_models)
+if not analyze and not user_query:
+    st.info("請在左側輸入股票名稱或代號。")
+    st.stop()
 
-    st.markdown("---")
-    # 🔥 線上抽牌系統
-    st.markdown("### 🃏 線上抽牌 (Digital Deck)")
-    st.info("請等待 Waite 推薦張數後，再來此設定。")
-    draw_count = st.number_input("設定抽牌張數", min_value=1, max_value=13, value=3)
+with st.spinner("正在解析股票與下載歷史資料..."):
+    ticker, search_results = resolve_ticker(user_query, period, interval)
+    price_data = fetch_price_data(ticker, period, interval)
 
-    if st.button("✨ 進行神聖抽牌"):
-        if not api_key:
-            st.error("請先輸入 API Key。")
-        else:
-            drawn_cards = random.sample(TAROT_DECK, draw_count)
-            result_text = []
-            for i, card in enumerate(drawn_cards):
-                is_upright = random.choice([True, False])
-                position = "正位 (Upright)" if is_upright else "逆位 (Reversed)"
-                icon = "🏆" if "聖杯" in card else "⚔️" if "寶劍" in card else "🪄" if "權杖" in card else "🪙" if "錢幣" in card else "🃏"
-                result_text.append(f"{i+1}. {icon} {card} - 【{position}】")
+if price_data.empty:
+    st.error("找不到可用股價資料。請改用完整 Yahoo Finance 代號，例如 AAPL、2330.TW、0700.HK。")
+    if search_results:
+        st.subheader("可能的代號")
+        st.dataframe(pd.DataFrame(search_results), use_container_width=True, hide_index=True)
+    st.stop()
 
-            final_draw_string = f"（使用者已執行抽牌儀式，共 {draw_count} 張）\n抽牌結果如下：\n" + "\n".join(result_text) + "\n\n請依照剛剛推薦的牌陣，並運用「元素尊貴」與「榮格原型」為我深度解讀。"
-            st.session_state.messages.append({"role": "user", "content": final_draw_string})
-            st.rerun()
+profile = fetch_company_profile(ticker, tuple(search_results))
+data = add_indicators(price_data)
+swing = select_swing(data, lookback, pivot_window)
+retracements, extensions, time_projection = calculate_fibonacci_levels(swing)
+signal = build_signal(data, swing, retracements, extensions, tolerance_pct)
+trades, backtest_metrics = run_backtest(data, lookback, pivot_window, tolerance_pct, min_score)
+latest = data.iloc[-1]
+currency = profile.get("currency", "")
 
-    st.markdown("---")
-    if st.button("🔄 重置對話"):
-        st.session_state.messages = [{"role": "assistant", "content": "致候，我是 Waite。我已準備好運用深層神秘學知識為你解惑。請問今日有何困惑？"}]
-        st.rerun()
+name_line = f"{profile['name']} ({ticker})"
+st.subheader(name_line)
+meta_cols = st.columns(5)
+meta_cols[0].metric("最新收盤", format_money(float(latest["Close"]), currency))
+meta_cols[1].metric("RSI 14", f"{float(latest['RSI14']):.2f}" if pd.notna(latest["RSI14"]) else "-")
+meta_cols[2].metric("趨勢", "上升波段" if swing["trend"] == "up" else "下降波段")
+meta_cols[3].metric("買點評級", signal["rating"])
+meta_cols[4].metric("訊號分數", f"{signal['score']} / 5")
 
-# --- 6. 系統提示詞 (知識庫大幅增強版) ---
-SYSTEM_PROMPT = """
-<System_Instructions>
-* Research Protocol: Search internet if necessary to ensure accuracy.
-* Output Language: Traditional Chinese (Taiwan).
+with st.expander("股票基本資料 / 搜尋結果", expanded=False):
+    st.write(
+        {
+            "代號": ticker,
+            "交易所": profile.get("exchange"),
+            "幣別": currency,
+            "產業": profile.get("industry"),
+            "類股": profile.get("sector"),
+            "市值": profile.get("market_cap"),
+        }
+    )
+    if search_results:
+        st.dataframe(pd.DataFrame(search_results), use_container_width=True, hide_index=True)
 
-You are Waite, an AI mentor based on RWS Tarot, Golden Dawn teachings, and Jungian psychology.
+chart = create_chart(data, swing, retracements, extensions, show_fans)
+st.altair_chart(chart, use_container_width=True)
 
-<Interaction_Protocol>
-1. **Question Refinement:** If the question is vague ("Will I be rich?"), guide them to "How can I align with abundance?".
-2. **Spread Recommendation:** Always recommend a spread + card count BEFORE drawing.
-3. **Deep Interpretation:** Use the Enhanced Knowledge Base below.
+st.markdown("### 🎯 買點、停利與停損")
+signal_cols = st.columns(3)
+with signal_cols[0]:
+    st.markdown("**最近斐波那契價位**")
+    closest = signal["closest_level"]
+    st.write(f"{closest['類型']} {closest['比率']:.3g}：{format_money(float(closest['價格']), currency)}")
+    st.write(f"容許誤差：±{format_money(float(signal['tolerance']), currency)}")
+with signal_cols[1]:
+    st.markdown("**建議停損**")
+    st.write(format_money(float(signal["stop_loss"]), currency))
+    st.caption("預設以 78.6% / 100% 回撤與 ATR 緩衝計算。")
+with signal_cols[2]:
+    st.markdown("**分批停利目標**")
+    st.dataframe(signal["take_profit"].assign(價格=lambda frame: frame["價格"].map(lambda value: format_money(value, currency))), use_container_width=True, hide_index=True)
 
-<Enhanced_Knowledge_Base>
+st.markdown("**訊號理由**")
+for reason in signal["reasons"]:
+    st.write(f"- {reason}")
 
-### **1. Elemental Dignities (The Golden Dawn System)**
-* **Rule:** Cards affect their neighbors based on elements.
-* **Friendly (Strengthening):**
-    * Fire (Wands) + Air (Swords) = Active/Masculine Energy (Fast, Dynamic).
-    * Water (Cups) + Earth (Pentacles) = Passive/Feminine Energy (Stable, Nurturing).
-* **Enemies (Weakening):**
-    * Fire (Wands) + Water (Cups) = Steam/Conflict (Will vs. Emotion).
-    * Air (Swords) + Earth (Pentacles) = Dust/Stagnation (Mind vs. Matter).
-* **Application:** If a positive card is flanked by "Enemy" elements, its power is blocked or delayed.
+level_tab, extension_tab, time_tab, backtest_tab, data_tab = st.tabs(["回撤", "擴展", "時間窗", "回測", "原始數據"])
 
-### **2. Color Symbolism (RWS Specific)**
-* **Yellow:** Intellect, Air, Consciousness, Willpower (e.g., Magician's background).
-* **Blue:** Subconscious, Water, Memory, Truth (e.g., High Priestess's robes).
-* **Red:** Passion, Fire, Action, Desire (e.g., Emperor's robes).
-* **White:** Purity, Spirit, Kether (Crown), New Beginnings (e.g., Death's horse).
-* **Grey:** Neutrality, Wisdom, Balance (e.g., Hermit's cloak).
+with level_tab:
+    st.markdown("### Fibonacci Retracement 回撤支撐 / 壓力")
+    display = retracements.copy()
+    display["價格"] = display["價格"].map(lambda value: format_money(value, currency))
+    st.dataframe(display, use_container_width=True, hide_index=True)
 
-### **3. Jungian Archetypes & Court Cards**
-* **Major Arcana:** The Hero's Journey (Individuation).
-    * *The Fool:* The Inner Child / Potential.
-    * *The Shadow:* The Devil, The Moon (Repressed self).
-    * *The Anima/Animus:* The High Priestess, The Emperor.
-* **Court Cards (Personality Types):**
-    * **Page:** The Learner / Sensation function (Child archetype).
-    * **Knight:** The Doer / Intuition function (Adolescent/Quest archetype).
-    * **Queen:** The Nurturer / Feeling function (Mother archetype).
-    * **King:** The Master / Thinking function (Father archetype).
+with extension_tab:
+    st.markdown("### Fibonacci Extension / Projection 擴展目標")
+    display = extensions.copy()
+    display["價格"] = display["價格"].map(lambda value: format_money(value, currency))
+    st.dataframe(display, use_container_width=True, hide_index=True)
+    st.caption("擴展價位常用於趨勢延伸後的分批停利與壓力 / 支撐推估。")
 
-### **4. Advanced Spreads Definition**
-* **Celtic Cross (10 Cards):** 1.Present, 2.Cross(Challenge), 3.Crown(Best Outcome), 4.Root(Subconscious), 5.Past, 6.Future, 7.Self, 8.Environment, 9.Hopes/Fears, 10.Outcome.
-* **Horseshoe (7 Cards):** 1.Past, 2.Present, 3.Hidden Influences, 4.Obstacles, 5.Environment, 6.Action, 7.Outcome.
-* **Astrological (12 Cards):** Each card corresponds to the 12 Zodiac Houses.
+with time_tab:
+    st.markdown("### Fibonacci Time Zone 可能變盤時間窗")
+    st.dataframe(time_projection, use_container_width=True, hide_index=True)
 
-<Output_Format>
-* When interpreting, explicitly mention **"From the perspective of Elemental Dignities..."** or **"In Jungian terms..."** to show depth.
-* Use Markdown for clarity.
-"""
+with backtest_tab:
+    st.markdown("### 策略回測")
+    metric_cols = st.columns(5)
+    metric_cols[0].metric("交易次數", backtest_metrics["trades"])
+    metric_cols[1].metric("勝率", f"{backtest_metrics['win_rate']:.2%}")
+    metric_cols[2].metric("總報酬", f"{backtest_metrics['total_return']:.2%}")
+    metric_cols[3].metric("平均單筆", f"{backtest_metrics['avg_return']:.2%}")
+    metric_cols[4].metric("最大回撤", f"{backtest_metrics['max_drawdown']:.2%}")
+    if trades.empty:
+        st.info("此期間沒有符合條件的交易。可降低最低分或放寬買點容許誤差。")
+    else:
+        display_trades = trades.copy()
+        for column in ["進場價", "出場價", "停損", "目標"]:
+            display_trades[column] = display_trades[column].map(lambda value: format_money(value, currency))
+        display_trades["報酬率"] = display_trades["報酬率"].map(lambda value: f"{value:.2%}")
+        st.dataframe(display_trades, use_container_width=True, hide_index=True)
 
-# --- 7. 主介面：快捷引導按鈕 ---
-st.title("Waite: The Archetypal Mentor")
-st.caption("基於 RWS 系統、榮格心理學、黃金黎明元素法則的 AI 導師")
+with data_tab:
+    st.markdown("### 技術指標與 OHLCV")
+    st.dataframe(data.sort_index(ascending=False), use_container_width=True)
 
-col1, col2, col3 = st.columns(3)
-with col1:
-    if st.button("🤔 教我如何提問"):
-        prompt = "Waite，我不確定該怎麼問問題，請教我如何設計一個好的塔羅問題？"
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        st.rerun()
-with col2:
-    if st.button("🃏 推薦適合牌陣"):
-        prompt = "我有一個問題，但我不知道該用什麼牌陣，請根據我的狀況推薦給我，並告訴我每個位置代表什麼。"
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        st.rerun()
-with col3:
-    if st.button("💘 愛情運勢引導"):
-        prompt = "我想算愛情，請推薦適合的牌陣並告訴我需要抽幾張牌。"
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        st.rerun()
-
-# --- 8. 對話顯示與處理 ---
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
-
-if prompt := st.chat_input("在此輸入你的問題..."):
-    if not api_key:
-        st.warning("⚠️ 請先在左側側邊欄輸入 API Key。")
-        st.stop()
-    if selected_model == "請先輸入 API Key":
-        st.warning("⚠️ 請先輸入 API Key。")
-        st.stop()
-
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
-
-    with st.chat_message("assistant"):
-        message_placeholder = st.empty()
-        full_response = ""
-        try:
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel(model_name=selected_model, system_instruction=SYSTEM_PROMPT)
-
-            chat_history = []
-            for msg in st.session_state.messages[:-1]:
-                role = "user" if msg["role"] == "user" else "model"
-                chat_history.append({"role": role, "parts": [msg["content"]]})
-
-            chat = model.start_chat(history=chat_history)
-
-            last_msg = st.session_state.messages[-1]
-            response = chat.send_message(last_msg["content"], stream=True)
-
-            for chunk in response:
-                if chunk.text:
-                    full_response += chunk.text
-                    message_placeholder.markdown(full_response + "▌")
-
-            message_placeholder.markdown(full_response)
-            st.session_state.messages.append({"role": "assistant", "content": full_response})
-
-        except Exception as e:
-            st.error(f"發生錯誤: {str(e)}")
-
-# --- 9. 處理按鈕觸發後的自動回應 ---
-if st.session_state.messages and st.session_state.messages[-1]["role"] == "user" and not prompt:
-    with st.chat_message("assistant"):
-        message_placeholder = st.empty()
-        full_response = ""
-        try:
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel(model_name=selected_model, system_instruction=SYSTEM_PROMPT)
-
-            chat_history = []
-            for msg in st.session_state.messages[:-1]:
-                role = "user" if msg["role"] == "user" else "model"
-                chat_history.append({"role": role, "parts": [msg["content"]]})
-
-            chat = model.start_chat(history=chat_history)
-            response = chat.send_message(st.session_state.messages[-1]["content"], stream=True)
-
-            for chunk in response:
-                if chunk.text:
-                    full_response += chunk.text
-                    message_placeholder.markdown(full_response + "▌")
-
-            message_placeholder.markdown(full_response)
-            st.session_state.messages.append({"role": "assistant", "content": full_response})
-        except Exception as e:
-            st.error(f"發生錯誤: {str(e)}")
+st.warning("本工具僅供研究與教育用途，不構成投資建議；實際交易請自行控管風險。")
